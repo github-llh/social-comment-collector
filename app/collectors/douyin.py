@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import random
-import re
 import time
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -53,7 +52,6 @@ SCROLL_COMMENTS_JS = """
 }
 """
 
-EXPAND_RE = re.compile(r"^展开\s*\d+\s*条回复$")
 
 
 def _is_comment_api(url: str) -> bool:
@@ -205,20 +203,6 @@ class DouyinCollector(BaseCollector):
 
     # ------------------------------------------------------------ 评论
 
-    def expand_replies(self, page: Any, max_clicks: int = 5) -> int:
-        """点「展开 N 条回复」，让页面自己去请求楼中楼（直接调接口会触发验证码）。"""
-        clicked = 0
-        for _ in range(max_clicks):
-            try:
-                locator = page.get_by_text(EXPAND_RE)
-                if locator.count() == 0:
-                    break
-                locator.first.click(timeout=1500)
-            except PlaywrightError:
-                break
-            clicked += 1
-            time.sleep(0.7)
-        return clicked
 
     def collect_comments(self, content: ContentItem, limit: int) -> list[CommentItem]:
         limit = limit or self.settings.max_comments
@@ -247,7 +231,7 @@ class DouyinCollector(BaseCollector):
                 rows = page.evaluate(dom.DOUYIN_COMMENT_JS)
             except PlaywrightError:
                 return 0
-            parsed = dom.parse_comment_rows(rows, "douyin", content.content_id)
+            parsed = dom.parse_douyin_rows(rows, content.content_id)
             known = {item.comment_id for item in dom_items}
             added = [item for item in parsed if item.comment_id not in known]
             dom_items.extend(added)
@@ -271,26 +255,29 @@ class DouyinCollector(BaseCollector):
                     raise CollectorError(f"评论接口错误：{state['error']}")
 
                 idle = 0
-                for _ in range(150):
+                for _ in range(220):
                     self.check_stop()
                     if total() >= limit:
                         break
                     before = total()
 
                     self.scroll(page, SCROLL_COMMENTS_JS)
-                    time.sleep(1.2)
+                    time.sleep(1.0)
                     pull_api(bucket)
                     pull_dom()
                     self.guard(page)
 
                     if total() > before:
                         idle = 0
-                        continue
-                    if total() < limit and self.expand_replies(page) > 0:
+                    else:
+                        idle += 1
+
+                    # 每轮都顺带展开一条楼中楼，否则滚够主评论就结束、回复永远采不到
+                    if total() < limit and self.expand_one(page):
+                        time.sleep(1.0)
                         pull_dom()
                         idle = 0
                         continue
-                    idle += 1
                     if idle >= 3:
                         break
         except PlaywrightError as exc:
@@ -298,4 +285,5 @@ class DouyinCollector(BaseCollector):
         finally:
             page.close()
 
+        dom.unify_comment_ids(api_items, dom_items)
         return dom.merge_comment_sources(api_items, dom_items, limit)

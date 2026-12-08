@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import random
-import re
 import time
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -43,8 +42,6 @@ SCROLL_SEARCH_JS = """
 
 COMMENT_COUNT_JS = """() => document.querySelectorAll('.comment-item').length"""
 
-# 「展开 10 条回复」这类按钮：点了才会把二级评论塞进 DOM
-EXPAND_RE = re.compile(r"^展开\s*\d+\s*条回复$")
 
 SCROLL_NOTE_JS = """
 () => {
@@ -234,19 +231,6 @@ class XhsCollector(BaseCollector):
 
         return list(by_id.values())
 
-    def expand_replies(self, page: Any, max_clicks: int = 5) -> int:
-        clicked = 0
-        for _ in range(max_clicks):
-            try:
-                locator = page.get_by_text(EXPAND_RE)
-                if locator.count() == 0:
-                    break
-                locator.first.click(timeout=1500)
-            except PlaywrightError:
-                break
-            clicked += 1
-            time.sleep(0.7)
-        return clicked
 
     # ------------------------------------------------------------ 评论
 
@@ -316,7 +300,7 @@ class XhsCollector(BaseCollector):
                     raise CollectorError(f"评论接口错误：{state['error']}")
 
                 idle = 0
-                for _ in range(120):
+                for _ in range(220):
                     self.check_stop()
                     if len(api_items) + len(dom_items) >= limit:
                         break
@@ -337,13 +321,13 @@ class XhsCollector(BaseCollector):
                         idle = 0
                         continue
 
-                    # 一级评论滚完了，还有「展开 N 条回复」没点
-                    if len(api_items) + len(dom_items) < limit:
-                        if self.expand_replies(page) > 0:
-                            pull_dom()
-                            idle = 0
-                            continue
-
+                    # 小红书的「展开」会把页面滚到按钮处，频繁点会打断滚动加载，
+                    # 所以只在滚动确实停下之后再展开。
+                    if len(api_items) + len(dom_items) < limit and self.expand_one(page):
+                        time.sleep(0.8)
+                        pull_dom()
+                        idle = 0
+                        continue
                     idle += 1
                     if idle >= 3:
                         break
@@ -352,4 +336,5 @@ class XhsCollector(BaseCollector):
         finally:
             page.close()
 
+        dom.unify_comment_ids(api_items, dom_items)
         return dom.merge_comment_sources(api_items, dom_items, limit)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
@@ -30,6 +31,9 @@ class StoppedError(CollectorError):
 
 
 # 同时滚动主文档与页面内最大的可滚动容器，两个平台的详情页都能覆盖
+# 两个平台的按钮文案一致：「展开 N 条回复」
+EXPAND_TEXT_RE = re.compile(r"^展开\s*\d+\s*条回复$")
+
 SCROLL_JS = """
 () => {
   window.scrollTo(0, document.documentElement.scrollHeight);
@@ -171,6 +175,47 @@ class BaseCollector:
                 pass
             time.sleep(interval)
         return False
+
+    EXPAND_JS = """
+() => {
+  const re = /^展开\s*\d+\s*条回复$/;
+  const nodes = Array.from(document.querySelectorAll('span, div, button, p'));
+  for (const el of nodes) {
+    const text = (el.innerText || '').trim();
+    if (!re.test(text)) continue;
+    if (el.getBoundingClientRect().width <= 0) continue;
+    el.scrollIntoView({ block: 'center' });
+    el.click();
+    return true;
+  }
+  return false;
+}
+"""
+
+    def expand_one(self, page: Page, timeout: float = 1500) -> bool:
+        """点开一条「展开 N 条回复」，让页面自己发楼中楼请求。
+
+        先用 JS 直接触发：元素在视口外或被浮层遮挡时，Playwright 的真实鼠标
+        点击会失败；JS click 绕开命中测试，再用真实点击兜底。
+        """
+        # 必须用真实鼠标事件：JS 的 el.click() 在抖音上不触发 React 的展开逻辑，
+        # 只会因为 scrollIntoView 顺带加载出更多主评论，看起来像成功。
+        try:
+            locator = page.get_by_text(EXPAND_TEXT_RE)
+            if locator.count() == 0:
+                return False
+            first = locator.first
+            first.scroll_into_view_if_needed(timeout=1200)
+            first.click(timeout=timeout)
+            return True
+        except PlaywrightError:
+            pass
+
+        # 兜底：元素被浮层挡住时再试 JS 触发
+        try:
+            return bool(page.evaluate(self.EXPAND_JS))
+        except PlaywrightError:
+            return False
 
     def wait_growth(self, page: Page, expr_js: str, before: int,
                     timeout: float = 4.0, interval: float = 0.4) -> bool:

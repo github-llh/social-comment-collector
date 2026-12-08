@@ -113,11 +113,43 @@ XHS_SEARCH_JS = r"""
 
 DOUYIN_COMMENT_JS = """
 () => {
+  // 不能用 cloneNode + innerText：脱离文档后 innerText 退化成无换行的 textContent，
+  // 按行解析会整条丢失。这里按结构位置取字段。
+  const read = (el) => {
+    const infoWrap = el.querySelector('.comment-item-info-wrap');
+    let author = '', text = '', meta = '', likes = '';
+    if (infoWrap) {
+      const nameEl = infoWrap.querySelector(':scope > div') || infoWrap;
+      author = (nameEl.innerText || '').trim();
+      const wrap = infoWrap.parentElement;
+      if (wrap) {
+        const kids = Array.from(wrap.children);
+        const i = kids.indexOf(infoWrap);
+        if (kids[i + 1]) text = (kids[i + 1].innerText || '').trim();
+        if (kids[i + 2]) meta = (kids[i + 2].innerText || '').trim();
+      }
+    }
+    const stats = el.querySelector('.comment-item-stats-container');
+    if (stats) likes = (stats.innerText || '').trim();
+    return { author, text, meta, likes };
+  };
+
+  const all = Array.from(document.querySelectorAll('[data-e2e="comment-item"]'));
+  const tops = all.filter((el) => !(el.parentElement && el.parentElement.closest('[data-e2e="comment-item"]')));
+
   const rows = [];
-  for (const node of document.querySelectorAll('[data-e2e="comment-item"]')) {
-    const text = (node.innerText || '').trim();
-    if (!text) continue;
-    rows.push({ text: text, sub: false });
+  for (const el of tops) {
+    const main = read(el);
+    main.sub = false;
+    rows.push(main);
+    const subNodes = el.querySelectorAll(
+      '.replyContainer [data-e2e="comment-item"], [class*="replyContainer"] [data-e2e="comment-item"]'
+    );
+    for (const sub of subNodes) {
+      const item = read(sub);
+      item.sub = true;
+      rows.push(item);
+    }
   }
   return rows;
 }
@@ -271,22 +303,28 @@ def parse_xhs_cards(cards: Any) -> list[ContentItem]:
 
 
 COMMENT_DATE_RE = re.compile(
-    r"^(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}|\d+\s*(?:秒|分钟|小时|天|周|个月)前|刚刚|昨天|前天)(.*)$"
+    r"^(\d{4}-\d{1,2}-\d{1,2}(?:\s+\d{1,2}:\d{2})?"
+    r"|\d{1,2}-\d{1,2}"
+    r"|\d+\s*(?:秒|分钟|小时|天|周|个月)前"
+    r"|刚刚|昨天|前天)(.*)$"
 )
 
 # 「赞」也是点击态标签，会单独占一行，不去掉就会粘进正文
 DOM_TAGS = {"置顶评论", "作者", "作者赞过", "回复", "分享", "赞", "点赞",
-            "展开", "展开更多回复", "收起"}
+            "展开", "展开更多", "展开更多回复", "收起"}
 EXPAND_TEXT_RE = re.compile(r"^展开\s*\d+\s*条回复$")
 
 
 def _date_to_ts(text: str) -> int:
     now = datetime.now()
     text = (text or "").strip()
-    full = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", text)
+    full = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?$", text)
     if full:
         try:
-            return int(datetime(int(full.group(1)), int(full.group(2)), int(full.group(3))).timestamp())
+            return int(datetime(
+                int(full.group(1)), int(full.group(2)), int(full.group(3)),
+                int(full.group(4) or 0), int(full.group(5) or 0),
+            ).timestamp())
         except ValueError:
             return 0
     short = re.match(r"^(\d{1,2})-(\d{1,2})$", text)
@@ -299,6 +337,51 @@ def _date_to_ts(text: str) -> int:
             dt = dt.replace(year=now.year - 1)
         return int(dt.timestamp())
     return 0
+
+
+def parse_douyin_rows(rows: Any, content_id: str) -> list[CommentItem]:
+    """抖音评论卡片（结构化字段）→ 评论对象。"""
+    items: list[CommentItem] = []
+    current_main = ""
+    for raw in rows if isinstance(rows, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        author = text_of(raw.get("author")).strip()
+        # 博主回复会带「作者」角标，会粘到昵称后面
+        author = re.sub(r"\s*作者\s*$", "", author).strip()
+        body = text_of(raw.get("text")).strip()
+        if not author or not body:
+            continue
+
+        meta = text_of(raw.get("meta")).strip()
+        stamp, ip = 0, ""
+        match = COMMENT_DATE_RE.match(meta)
+        if match:
+            stamp = _date_to_ts(match.group(1))
+            ip = match.group(2).strip().lstrip("·").strip()
+
+        like_text = re.sub(r"[^\d.万亿]", "", text_of(raw.get("likes")))[:12]
+        likes = parse_count(like_text) if like_text else 0
+
+        is_sub = bool(raw.get("sub"))
+        parent = current_main if is_sub else ""
+        item = CommentItem(
+            platform="douyin",
+            content_id=content_id,
+            comment_id=_fingerprint(content_id, author, body),
+            text=body,
+            parent_id=parent,
+            is_reply=1 if parent else 0,
+            like_count=likes,
+            ip_location=ip,
+            publish_time=stamp,
+            author_name=author,
+            raw=raw,
+        )
+        if not is_sub:
+            current_main = item.comment_id
+        items.append(item)
+    return items
 
 
 def parse_comment_rows(rows: Any, platform: str, content_id: str) -> list[CommentItem]:
@@ -337,7 +420,12 @@ def parse_comment_rows(rows: Any, platform: str, content_id: str) -> list[Commen
                 ip = match.group(2).strip().lstrip("·").strip()
                 rest.pop()
 
-        body = "\n".join(line for line in rest if line not in DOM_TAGS).strip()
+        body = "\n".join(
+            line for line in rest
+            if line not in DOM_TAGS and line.strip() not in {"...", "…"}
+        ).strip()
+        # 抖音长评论折叠时正文前会带 "..."，它不是内容
+        body = re.sub(r"^(\.{3,}|…+)\s*", "", body).strip()
         if not body:
             continue
 
@@ -362,6 +450,39 @@ def parse_comment_rows(rows: Any, platform: str, content_id: str) -> list[Commen
     return items
 
 
+def _text_key(item: CommentItem) -> tuple[str, str]:
+    return (item.author_name.strip(), re.sub(r"[\W_]+", "", item.text or "")[:12])
+
+
+def unify_comment_ids(
+    api_items: list[CommentItem],
+    dom_items: list[CommentItem],
+) -> tuple[list[CommentItem], list[CommentItem]]:
+    """把 DOM 条目的指纹 id 映射成接口的原生 comment_id。
+
+    两套 id 混用时，主楼可能来自 DOM、回复来自接口，父子关系就断了。
+    这里按「作者 + 文本」把两边对齐，并把 parent_id 里的指纹一起改写。
+    """
+    if not api_items or not dom_items:
+        return api_items, dom_items
+
+    key_to_api = {_text_key(item): item.comment_id for item in api_items}
+    remap: dict[str, str] = {}
+    for item in dom_items:
+        api_id = key_to_api.get(_text_key(item))
+        if api_id:
+            remap[item.comment_id] = api_id
+
+    if not remap:
+        return api_items, dom_items
+
+    for item in dom_items:
+        item.comment_id = remap.get(item.comment_id, item.comment_id)
+        if item.parent_id:
+            item.parent_id = remap.get(item.parent_id, item.parent_id)
+    return api_items, dom_items
+
+
 def merge_comment_sources(
     api_items: list[CommentItem],
     dom_items: list[CommentItem],
@@ -376,7 +497,7 @@ def merge_comment_sources(
     for item in list(api_items) + list(dom_items):
         # DOM 的文本常带 "..." 截断或残留标点，接口的是完整文本；
         # 只用「作者 + 去符号后的前 24 字」做归一键，避免同一条被算两次。
-        key = (item.author_name.strip(), re.sub(r"[\W_]+", "", item.text or "")[:12])
+        key = _text_key(item)
         if key in seen:
             continue
         seen.add(key)
@@ -473,6 +594,7 @@ __all__ = [
     "COMMENT_DATE_RE",
     "dedupe_by_content_id",
     "merge_comment_sources",
+    "unify_comment_ids",
     "parse_comment_rows",
     "parse_douyin_cards",
     "parse_douyin_dom_comments",

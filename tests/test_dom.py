@@ -156,3 +156,55 @@ def test_merge_prefers_api_and_dedupes():
 
     merged = dom.merge_comment_sources(api, dom_items, 10)
     assert [m.comment_id for m in merged] == ["a1", "d2"]
+
+
+def test_parse_douyin_rows_structured():
+    rows = [
+        {"author": "人生赢家2.0", "text": "大部分讲得不错", "meta": "2周前·福建", "likes": "61", "sub": False},
+        {"author": "诚诚", "text": "@某人 打卡热门地", "meta": "6小时前·河南", "likes": "0", "sub": True},
+        {"author": "水蓝蓝", "text": "考虑康莱德", "meta": "1天前·广东", "likes": "3", "sub": False},
+    ]
+    items = dom.parse_douyin_rows(rows, "v1")
+
+    assert len(items) == 3
+    main, reply, second = items
+    assert main.author_name == "人生赢家2.0"
+    assert main.like_count == 61
+    assert main.ip_location == "福建"
+    assert main.is_reply == 0
+    assert reply.is_reply == 1
+    assert reply.parent_id == main.comment_id
+    assert second.is_reply == 0
+
+
+def test_parse_douyin_rows_skips_incomplete_rows():
+    assert dom.parse_douyin_rows([{"author": "", "text": "x"}], "v1") == []
+    assert dom.parse_douyin_rows([{"author": "a", "text": ""}], "v1") == []
+    assert dom.parse_douyin_rows(None, "v1") == []
+
+
+def test_unify_comment_ids_repoints_children():
+    from app.models import CommentItem
+
+    api = [CommentItem(platform="xhs", content_id="n1", comment_id="api-1",
+                       text="主楼内容", author_name="甲")]
+    dom_items = [
+        CommentItem(platform="xhs", content_id="n1", comment_id="dom-1",
+                    text="主楼内容", author_name="甲"),
+        CommentItem(platform="xhs", content_id="n1", comment_id="dom-2",
+                    text="回复内容", author_name="乙", parent_id="dom-1", is_reply=1),
+    ]
+
+    _, dom_after = dom.unify_comment_ids(api, dom_items)
+    assert dom_after[0].comment_id == "api-1"
+    assert dom_after[1].parent_id == "api-1"
+
+
+def test_unify_comment_ids_keeps_unmatched():
+    from app.models import CommentItem
+
+    api = [CommentItem(platform="xhs", content_id="n1", comment_id="a", text="x", author_name="甲")]
+    dom_items = [CommentItem(platform="xhs", content_id="n1", comment_id="d", text="y", author_name="乙")]
+
+    _, dom_after = dom.unify_comment_ids(api, dom_items)
+    assert dom_after[0].comment_id == "d"
