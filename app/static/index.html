@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抖音 / 小红书 评论采集器</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><text y=%2213%22 font-size=%2213%22>💬</text></svg>">
+<style>
+  :root {
+    --bg: #f7f6f3;
+    --panel: #ffffff;
+    --border: #e6e3dd;
+    --border-strong: #d8d4cc;
+    --text: #26251f;
+    --muted: #7d7a72;
+    --accent: #c96442;
+    --accent-soft: #f6ece7;
+    --ok: #3d7a52;
+    --warn: #a8641f;
+    --err: #a83b32;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,.82);
+    backdrop-filter: blur(8px);
+    position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 12.5px; }
+  header .spacer { flex: 1; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12.5px;
+    border: 1px solid var(--border-strong); background: #fff; cursor: pointer;
+    user-select: none; white-space: nowrap;
+  }
+  .pill:hover { background: #faf9f7; }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #c9c5bd; }
+  .pill.on .dot { background: var(--ok); }
+  .pill.busy .dot { background: var(--warn); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  main {
+    display: grid;
+    grid-template-columns: 400px minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 22px 40px;
+    align-items: start;
+  }
+  @media (max-width: 1080px) { main { grid-template-columns: 1fr; } }
+
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .card-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--border);
+  }
+  .card-head h2 { font-size: 13px; font-weight: 600; margin: 0; }
+  .card-head .hint { color: var(--muted); font-size: 12px; }
+  .card-head .spacer { flex: 1; }
+  .card-body { padding: 14px 16px; }
+
+  label.field { display: block; margin-bottom: 12px; }
+  label.field > span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  input[type=text], input[type=number], select {
+    width: 100%; padding: 7px 10px; font: inherit; color: var(--text);
+    background: #fff; border: 1px solid var(--border-strong); border-radius: 8px;
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  .seg { display: flex; gap: 6px; }
+  .seg button {
+    flex: 1; padding: 6px 8px; font: inherit; font-size: 13px; cursor: pointer;
+    background: #fff; color: var(--muted);
+    border: 1px solid var(--border-strong); border-radius: 8px;
+  }
+  .seg button.active { background: var(--accent-soft); color: var(--accent); border-color: #e3c7ba; font-weight: 600; }
+
+  button.primary {
+    width: 100%; padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer;
+    color: #fff; background: var(--accent); border: 1px solid var(--accent); border-radius: 9px;
+  }
+  button.primary:hover { filter: brightness(1.06); }
+  button.primary:disabled { opacity: .55; cursor: not-allowed; }
+  button.ghost {
+    padding: 4px 9px; font: inherit; font-size: 12.5px; cursor: pointer;
+    background: #fff; color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 7px;
+  }
+  button.ghost:hover { background: #faf9f7; }
+  button.ghost.danger { color: var(--err); }
+
+  .tasks { max-height: 46vh; overflow: auto; }
+  .task {
+    display: grid; grid-template-columns: 1fr auto; gap: 4px 10px;
+    padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .task:last-child { border-bottom: 0; }
+  .task:hover { background: #fbfaf8; }
+  .task.active { background: var(--accent-soft); }
+  .task .title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task .meta { color: var(--muted); font-size: 12px; grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; }
+  .badge { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
+  .badge.queued { background: #f1efea; color: #6f6b62; }
+  .badge.running { background: #fdf1e6; color: var(--warn); }
+  .badge.need_action { background: #fbeae8; color: var(--err); }
+  .badge.done { background: #e8f2ea; color: var(--ok); }
+  .badge.failed { background: #fbeae8; color: var(--err); }
+  .badge.stopped { background: #f1efea; color: #6f6b62; }
+  .task .ops { display: flex; gap: 6px; align-items: start; }
+
+  .progress { height: 4px; background: #efede8; border-radius: 999px; overflow: hidden; grid-column: 1 / -1; }
+  .progress > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+
+  .log {
+    font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #fbfaf8; border-top: 1px solid var(--border);
+    max-height: 180px; overflow: auto; padding: 10px 16px; color: #55524b;
+  }
+  .log div { white-space: pre-wrap; word-break: break-all; }
+
+  .toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+  .toolbar input[type=text] { max-width: 260px; }
+  .toolbar .spacer { flex: 1; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fcfbf9; position: sticky; top: 0; }
+  tbody tr:hover { background: #fbfaf8; }
+  td.text { max-width: 460px; word-break: break-word; }
+  .muted { color: var(--muted); }
+  .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+  .table-wrap { max-height: 62vh; overflow: auto; }
+
+  .pager { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--border); }
+  .pager .spacer { flex: 1; }
+
+  /* 按内容分组的评论树 */
+  .groups-wrap { max-height: 62vh; overflow: auto; padding: 10px 12px 14px; background: #fbfaf8; }
+  .group { background: #fff; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+  .group:last-child { margin-bottom: 0; }
+  .group-head {
+    display: flex; gap: 10px; align-items: baseline;
+    padding: 9px 12px; background: #f7f5f1; border-bottom: 1px solid var(--border);
+  }
+  .group-head .g-title {
+    font-weight: 600; font-size: 13.5px; flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .group-head .g-title a { color: var(--text); text-decoration: none; }
+  .group-head .g-title a:hover { color: var(--accent); }
+  .group-head .g-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .c-item { padding: 10px 12px; border-bottom: 1px solid #f2f0ec; }
+  .c-item:last-child { border-bottom: 0; }
+  .c-main { display: flex; gap: 8px; align-items: baseline; }
+  .c-author {
+    font-size: 13px; font-weight: 600; color: #3d3a34; flex: none;
+    max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .c-text { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.65; word-break: break-word; }
+  .c-meta { color: var(--muted); font-size: 11.5px; white-space: nowrap; flex: none; }
+  .c-replies {
+    margin: 7px 0 0 14px; padding-left: 12px; border-left: 2px solid #eae7e0;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .c-reply { display: flex; gap: 6px; align-items: baseline; }
+  .c-reply .c-author { font-weight: 500; color: #6b6760; font-size: 12.5px; }
+  .c-reply .c-text { font-size: 13px; color: #4a4741; }
+  .c-arrow { color: #c9c5bd; flex: none; }
+  .c-more { color: var(--muted); font-size: 12px; padding: 4px 0 0 22px; }
+
+  #toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 50;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  #toast .item {
+    background: #26251f; color: #f5f3ee; padding: 9px 14px; border-radius: 9px;
+    font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.16); max-width: 420px;
+  }
+  #toast .item.err { background: #7f2a23; }
+</style>
+</head>
+<body>
+<header>
+  <h1>抖音 / 小红书 评论采集器</h1>
+  <span class="sub" id="workerState">初始化…</span>
+  <span class="spacer"></span>
+  <span class="pill" id="authDouyin" onclick="login('douyin')"><i class="dot"></i>抖音：未登录</span>
+  <span class="pill" id="authXhs" onclick="login('xhs')"><i class="dot"></i>小红书：未登录</span>
+</header>
+
+<main>
+  <section class="col">
+    <div class="card">
+      <div class="card-head"><h2>新建采集任务</h2><span class="spacer"></span><span class="hint">同一时间只跑一个</span></div>
+      <div class="card-body">
+        <label class="field">
+          <span>平台</span>
+          <div class="seg" id="platformSeg">
+            <button type="button" class="active" data-p="douyin">抖音</button>
+            <button type="button" data-p="xhs">小红书</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>搜索关键词</span>
+          <input type="text" id="keyword" placeholder="例如：露营 装备" maxlength="100">
+        </label>
+        <div class="row2">
+          <label class="field"><span>内容条数</span><input type="number" id="maxContents" value="20" min="1" max="200"></label>
+          <label class="field"><span>每内容评论数</span><input type="number" id="maxComments" value="100" min="1" max="2000"></label>
+        </div>
+        <div class="row2">
+          <label class="field"><span>排序</span>
+            <select id="sort">
+              <option value="general">综合</option>
+              <option value="latest">最新</option>
+              <option value="hot">最热</option>
+            </select>
+          </label>
+          <label class="field"><span>时间范围</span>
+            <select id="timeRange">
+              <option value="all">不限</option>
+              <option value="day">一天内</option>
+              <option value="week">一周内</option>
+              <option value="half_year">半年内</option>
+            </select>
+          </label>
+        </div>
+        <button class="primary" id="submitBtn" onclick="submitTask()">开始采集</button>
+        <div style="margin-top:8px;text-align:center">
+          <button class="ghost" onclick="runDiagnose()">采不到？诊断当前关键词</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>任务</h2><span class="spacer"></span><span class="hint" id="queueHint"></span></div>
+      <div class="tasks" id="taskList"><div class="empty">还没有任务</div></div>
+    </div>
+  </section>
+
+  <section class="col">
+    <div class="card">
+      <div class="card-head">
+        <h2 id="resultTitle">采集结果</h2>
+        <span class="spacer"></span>
+        <span class="hint" id="resultMeta"></span>
+      </div>
+      <div class="toolbar">
+        <input type="text" id="q" placeholder="过滤评论内容 / 作者，回车搜索">
+        <button class="ghost" onclick="loadGroups(1)">搜索</button>
+        <span class="spacer"></span>
+        <button class="ghost" onclick="exportTask('csv')">导出 CSV</button>
+        <button class="ghost" onclick="exportTask('xlsx')">导出 Excel</button>
+      </div>
+      <div class="groups-wrap" id="groupList">
+        <div class="empty">选择左侧任务查看评论</div>
+      </div>
+      <div class="pager">
+        <span class="muted" id="pageInfo">-</span>
+        <span class="spacer"></span>
+        <button class="ghost" onclick="loadGroups(state.groups.page - 1)">上一页</button>
+        <button class="ghost" onclick="loadGroups(state.groups.page + 1)">下一页</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>运行日志</h2><span class="spacer"></span><span class="hint" id="logHint"></span></div>
+      <div class="log" id="log"><div class="muted">暂无</div></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+var state = {
+  platform: 'douyin',
+  tasks: [],
+  selected: null,
+  groups: { page: 1, size: 5, total: 0, groups: [] },
+  auth: {},
+  busy: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function esc(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function toast(message, isError) {
+  const el = document.createElement('div');
+  el.className = 'item' + (isError ? ' err' : '');
+  el.textContent = message;
+  $('toast').appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function api(path, options) {
+  const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, options));
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function fmtTime(seconds) {
+  if (!seconds) return '';
+  const d = new Date(seconds * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/* ---------------------------------------------------------------- 登录态 */
+
+function renderAuth() {
+  const map = { douyin: 'authDouyin', xhs: 'authXhs' };
+  const current = state.auth.current || {};
+  for (const [key, id] of Object.entries(map)) {
+    const info = (state.auth.platforms || {})[key] || {};
+    const el = $(id);
+    const busy = current.kind === 'login' && (current.message || '').includes(info.label || '');
+    el.className = 'pill' + (info.logged_in ? ' on' : '') + (busy ? ' busy' : '');
+    el.innerHTML = `<i class="dot"></i>${esc(info.label || key)}：${info.logged_in ? '已登录' : '未登录'}`;
+    el.title = info.logged_in ? `上次检测：${info.checked_at || '未知'}\n点击重新登录` : '点击打开登录窗口扫码';
+  }
+  const cur = state.auth.current || {};
+  $('workerState').textContent = cur.message
+    ? cur.message
+    : (state.auth.queue_size ? `队列 ${state.auth.queue_size} 个任务` : '空闲');
+}
+
+async function login(platform) {
+  try {
+    const res = await api(`/api/auth/${platform}/login`, { method: 'POST' });
+    toast(res.message || '已打开登录窗口');
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+/* ---------------------------------------------------------------- 任务 */
+
+function renderTasks() {
+  const list = $('taskList');
+  if (!state.tasks.length) {
+    list.innerHTML = '<div class="empty">还没有任务</div>';
+    return;
+  }
+  list.innerHTML = state.tasks.map((t) => {
+    const progress = t.stats && t.stats.progress;
+    const pct = progress ? Math.round((progress.index || 0) / Math.max(1, progress.total || 1) * 100) : (t.status === 'done' ? 100 : 0);
+    const canStop = ['running', 'queued', 'need_action'].includes(t.status);
+    const canResume = ['need_action', 'failed', 'stopped', 'queued'].includes(t.status);
+    return `
+      <div class="task ${state.selected === t.id ? 'active' : ''}" onclick="selectTask(${t.id})">
+        <div class="title">${esc(t.platform_label)} · ${esc(t.keyword)}</div>
+        <div class="ops">
+          ${canResume ? `<button class="ghost" onclick="event.stopPropagation();resumeTask(${t.id})">继续</button>` : ''}
+          ${canStop ? `<button class="ghost danger" onclick="event.stopPropagation();stopTask(${t.id})">停止</button>` : ''}
+        </div>
+        <div class="meta">
+          <span class="badge ${t.status}">${esc(t.status_label)}</span>
+          <span>内容 ${t.counts.contents}</span>
+          <span>评论 ${t.counts.comments}</span>
+          <span>${esc(t.created_at)}</span>
+          ${t.error ? `<span style="color:var(--err)">${esc(t.error.slice(0, 40))}</span>` : ''}
+        </div>
+        ${t.status === 'running' ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
+      </div>`;
+  }).join('');
+  $('queueHint').textContent = `${state.tasks.length} 个`;
+}
+
+function formatLogEntry(entry) {
+  switch (entry.kind) {
+    case 'log': return entry.message || '';
+    case 'search_done': return `搜索完成：${entry.contents} 条内容`;
+    case 'progress': return `(${entry.index}/${entry.total}) 处理 ${entry.content_id} ${entry.title || ''}`;
+    case 'content_done': return `  └ 评论 ${entry.comments} 条，累计 ${entry.total_comments}`;
+    case 'content_error': return `  └ 失败：${entry.error}`;
+    case 'blocked': return `! 命中风控（${entry.block || ''}），请在弹出的浏览器里完成验证`;
+    default: return JSON.stringify(entry);
+  }
+}
+
+function renderLog(task) {
+  const log = (task && task.stats && task.stats.log) || [];
+  if (!log.length) {
+    $('log').innerHTML = '<div class="muted">暂无</div>';
+    return;
+  }
+  $('log').innerHTML = log.slice(-60).map((entry) => {
+    return `<div>${esc(entry.time)} ${esc(formatLogEntry(entry))}</div>`;
+  }).join('');
+  $('log').scrollTop = $('log').scrollHeight;
+  $('logHint').textContent = `任务 #${task.id}`;
+}
+
+async function refreshTasks() {
+  try {
+    const data = await api('/api/tasks?limit=50');
+    state.tasks = data.items;
+    renderTasks();
+    if (state.selected) await refreshSelected();
+  } catch (e) {
+    $('workerState').textContent = '服务不可用：' + e.message;
+  }
+}
+
+/* 列表接口不带日志，选中任务的详情才有；每轮轮询补一次 */
+async function refreshSelected() {
+  try {
+    const detail = await api(`/api/tasks/${state.selected}`);
+    const idx = state.tasks.findIndex((t) => t.id === detail.id);
+    if (idx >= 0) {
+      state.tasks[idx] = Object.assign({}, state.tasks[idx], {
+        status: detail.status,
+        status_label: detail.status_label,
+        counts: detail.counts,
+        stats: detail.stats,
+        error: detail.error,
+      });
+      renderTasks();
+    }
+    renderLog(detail);
+    $('resultMeta').textContent = `${detail.platform_label} ·「${detail.keyword}」 · ${detail.status_label}`;
+    const prev = state.lastStatus;
+    state.lastStatus = detail.status;
+    if (prev === 'running' && detail.status !== 'running') loadGroups(1);
+  } catch (_) {}
+}
+
+async function submitTask() {
+  const keyword = $('keyword').value.trim();
+  if (!keyword) { toast('请填写搜索关键词', true); return; }
+  const btn = $('submitBtn');
+  btn.disabled = true;
+  btn.textContent = '提交中…';
+  try {
+    const task = await api('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        platform: state.platform,
+        keyword,
+        max_contents: Number($('maxContents').value) || 20,
+        max_comments: Number($('maxComments').value) || 100,
+        sort: $('sort').value,
+        time_range: $('timeRange').value,
+      }),
+    });
+    toast(`任务 #${task.id} 已创建`);
+    state.selected = task.id;
+    await refreshTasks();
+    $('resultMeta').textContent = `${task.platform_label} ·「${task.keyword}」 · 排队中`;
+    loadGroups(1);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '开始采集';
+  }
+}
+
+function localStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+         `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+async function runDiagnose() {
+  const keyword = $('keyword').value.trim() || '露营';
+  const since = localStamp();
+  try {
+    const res = await api('/api/diagnostics', {
+      method: 'POST',
+      body: JSON.stringify({ platform: state.platform, keyword }),
+    });
+    toast(res.message || '诊断已开始');
+    $('logHint').textContent = '诊断中…';
+    $('log').innerHTML = '<div class="muted">正在打开浏览器观察页面，约 15 秒…</div>';
+    for (let i = 0; i < 45; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const d = await api('/api/diagnostics/latest');
+      if (d && d.at && d.at >= since && d.verdict) { renderDiagnosis(d); return; }
+    }
+    toast('诊断超时，请查看 data/diagnostics 目录', true);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderDiagnosis(d) {
+  const lines = [
+    `诊断结果（${d.at}）`,
+    `结论：${d.verdict}`,
+    `登录态：${d.logged_in ? '已登录' : '未登录'}`,
+    `页面选择器：${Object.entries(d.selectors || {}).map(([k, v]) => `${k}=${v}`).join('   ')}`,
+  ];
+  if (d.xhr && d.xhr.length) lines.push(`接口请求：${d.xhr.join(' | ')}`);
+  if (d.screenshot) lines.push(`截图：${d.screenshot}`);
+  if (d.report) lines.push(`完整报告：${d.report}`);
+  $('log').innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+  $('logHint').textContent = '诊断';
+  toast(d.verdict, !d.ok);
+}
+
+async function selectTask(id) {
+  state.selected = id;
+  renderTasks();
+  await refreshSelected();
+  loadGroups(1);
+}
+
+async function stopTask(id) {
+  try { await api(`/api/tasks/${id}/stop`, { method: 'POST' }); toast('已请求停止'); }
+  catch (e) { toast(e.message, true); }
+  refreshTasks();
+}
+
+async function resumeTask(id) {
+  try {
+    await api(`/api/tasks/${id}/resume`, { method: 'POST' });
+    toast('已重新排入队列');
+  } catch (e) { toast(e.message, true); }
+  refreshTasks();
+}
+
+/* ---------------------------------------------------------------- 评论 */
+
+function renderGroups() {
+  const { groups, page, size, total } = state.groups;
+  const wrap = $('groupList');
+
+  if (!groups.length) {
+    wrap.innerHTML = `<div class="empty">${state.selected ? '还没有采集到评论（或没有匹配项）' : '选择左侧任务查看评论'}</div>`;
+    $('pageInfo').textContent = '-';
+    return;
+  }
+
+  const mainCount = groups.reduce((n, g) => n + g.comments.length, 0);
+  const replyCount = groups.reduce(
+    (n, g) => n + g.comments.reduce((m, c) => m + (c.replies || []).length, 0), 0);
+
+  wrap.innerHTML = groups.map((g) => {
+    const c = g.content || {};
+    const title = c.title || c.content_id || '';
+    const link = c.url
+      ? `<a href="${esc(c.url)}" target="_blank" rel="noreferrer">${esc(title)}</a>`
+      : esc(title);
+    const replies = g.comments.reduce((n, m) => n + (m.replies || []).length, 0);
+
+    const body = g.comments.length ? g.comments.map((m) => {
+      const shown = (m.replies || []).length;
+      const rest = (m.sub_count || 0) - shown;
+      const more = rest > 0 ? `<div class="c-more">还有 ${rest} 条回复未采集</div>` : '';
+      const replyList = shown ? `
+        <div class="c-replies">
+          ${m.replies.map((r) => `
+            <div class="c-reply">
+              <span class="c-arrow">↳</span>
+              <span class="c-author" title="${esc(r.author_name)}">${esc(r.author_name)}</span>
+              <span class="c-text">${esc(r.text)}</span>
+              <span class="c-meta">${esc(r.ip_location || '')} · 赞 ${r.like_count || 0}</span>
+            </div>`).join('')}
+        </div>` : '';
+      return `
+        <div class="c-item">
+          <div class="c-main">
+            <span class="c-author" title="${esc(m.author_name)}">${esc(m.author_name)}</span>
+            <span class="c-text">${esc(m.text)}</span>
+            <span class="c-meta">${esc(m.ip_location || '')} · ${esc(fmtTime(m.publish_time))} · 赞 ${m.like_count || 0}</span>
+          </div>
+          ${replyList}${more}
+        </div>`;
+    }).join('') : '<div class="empty" style="padding:18px">这个内容下还没采到评论</div>';
+
+    return `
+      <div class="group">
+        <div class="group-head">
+          <div class="g-title">${link}</div>
+          <div class="g-meta">${esc(c.author_name || '')}${c.like_count ? ` · 赞 ${c.like_count}` : ''} · ${g.comments.length} 主楼 / ${replies} 回复</div>
+        </div>
+        ${body}
+      </div>`;
+  }).join('');
+
+  const pages = Math.max(1, Math.ceil(total / size));
+  $('pageInfo').textContent =
+    `第 ${page} / ${pages} 页 · 本页 ${groups.length} 个内容 · 主楼 ${mainCount} / 回复 ${replyCount}`;
+}
+
+async function loadGroups(page) {
+  if (!state.selected) { renderGroups(); return; }
+  page = Math.max(1, page || 1);
+  const q = $('q').value.trim();
+  const params = new URLSearchParams({ task_id: state.selected, page, size: state.groups.size });
+  if (q) params.set('q', q);
+  try {
+    const data = await api('/api/comments/grouped?' + params.toString());
+    state.groups = { page: data.page, size: data.size, total: data.total, groups: data.groups };
+    renderGroups();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadGroups(1); });
+
+async function pollAuth() {
+  try {
+    const data = await api('/api/auth/status');
+    state.auth = data;
+    renderAuth();
+  } catch (_) {}
+}
+
+let lastDiagAt = '';
+
+/* 登录后的自检与手动诊断都会写到这里，自动展示，不用再点一次 */
+async function pollDiagnosisResult() {
+  try {
+    const d = await api('/api/diagnostics/latest');
+    if (d && d.at && d.at !== lastDiagAt) {
+      lastDiagAt = d.at;
+      renderDiagnosis(d);
+      toast(d.verdict, !d.ok);
+    }
+  } catch (_) {}
+}
+
+async function boot() {
+  await pollAuth();
+  await refreshTasks();
+  await pollDiagnosisResult();
+  setInterval(pollAuth, 3000);
+  setInterval(refreshTasks, 2500);
+  setInterval(pollDiagnosisResult, 4000);
+}
+
+boot();
+</script>
+</body>
+</html>

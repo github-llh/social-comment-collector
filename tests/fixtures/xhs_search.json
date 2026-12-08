@@ -1,0 +1,34 @@
+{
+  "code": 0,
+  "success": true,
+  "data": {
+    "has_more": true,
+    "search_id": "2f9c1a",
+    "items": [
+      {
+        "id": "66f0000000000001",
+        "model_type": "note",
+        "xsec_token": "ABtoken123",
+        "note_card": {
+          "type": "normal",
+          "display_title": "秋日露营攻略｜第一次露营带这些就够了",
+          "time": 1730000000000,
+          "user": {"user_id": "u100", "nickname": "露营的猫"},
+          "interact_info": {"liked_count": "1.2万", "comment_count": "56", "collected_count": "890"}
+        }
+      },
+      {
+        "id": "66f0000000000002",
+        "model_type": "note",
+        "xsec_token": "ABtoken456",
+        "note_card": {
+          "display_title": "人均 300 的营地推荐",
+          "time": 1730003600000,
+          "user": {"user_id": "u101", "nickname": "走遍山野"},
+          "interact_info": {"liked_count": "234", "comment_count": "12", "collected_count": "45"}
+        }
+      },
+      {"id": "rec-1", "model_type": "rec_query", "rec_query": {"title": "露营装备"}}
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "status_code": 0,
+  "cursor": 20,
+  "has_more": 0,
+  "total": 2,
+  "comments": [
+    {
+      "cid": "c001",
+      "text": "这套装备不错，收藏了",
+      "create_time": 1730000100,
+      "digg_count": 12,
+      "ip_label": "广东",
+      "reply_comment_total": 2,
+      "reply_comment": [
+        {
+          "cid": "c001-r1",
+          "text": "同款路过",
+          "create_time": 1730000200,
+          "digg_count": 3,
+          "ip_label": "浙江",
+          "user": {"uid": "3001", "nickname": "小鹿"}
+        }
+      ],
+      "user": {"uid": "2001", "sec_uid": "MS4wLjABBB1", "nickname": "山野"}
+    },
+    {
+      "cid": "c002",
+      "text": "求链接",
+      "create_time": 1730000300,
+      "digg_count": 5,
+      "ip_label": "上海",
+      "reply_comment_total": 0,
+      "reply_comment": null,
+      "user": {"uid": "2002", "nickname": "风"}
+    }
+  ]
+}

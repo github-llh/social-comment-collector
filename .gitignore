@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+profiles/
+data/
+build/
+dist/
+*.log
+.DS_Store
+.idea/

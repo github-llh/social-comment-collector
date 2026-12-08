@@ -1,0 +1,28 @@
+{
+  "status_code": 0,
+  "cursor": 10,
+  "has_more": 1,
+  "data": [
+    {
+      "type": 1,
+      "aweme_info": {
+        "aweme_id": "7300000000000000001",
+        "desc": "周末露营装备清单，照着买不踩坑",
+        "create_time": 1730000000,
+        "author": {"uid": "1001", "sec_uid": "MS4wLjABAAAA1", "nickname": "阿野"},
+        "statistics": {"digg_count": 1234, "comment_count": 56, "share_count": 7, "collect_count": 89}
+      }
+    },
+    {
+      "type": 1,
+      "aweme_info": {
+        "aweme_id": "7300000000000000002",
+        "desc": "三天两夜徒步露营 vlog",
+        "create_time": 1730003600,
+        "author": {"uid": "1002", "sec_uid": "MS4wLjABAAAA2", "nickname": "山里的风"},
+        "statistics": {"digg_count": 88, "comment_count": 9, "share_count": 1, "collect_count": 3}
+      }
+    },
+    {"type": 4, "card_info": {"title": "这里是广告位"}}
+  ]
+}

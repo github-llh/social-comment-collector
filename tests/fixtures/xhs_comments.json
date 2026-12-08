@@ -1,0 +1,39 @@
+{
+  "code": 0,
+  "success": true,
+  "data": {
+    "has_more": false,
+    "cursor": "20",
+    "comments": [
+      {
+        "id": "x1",
+        "content": "收藏了，周末就去",
+        "create_time": 1730000400,
+        "ip_location": "北京",
+        "like_count": "23",
+        "sub_comment_count": "1",
+        "user_info": {"user_id": "u200", "nickname": "小满"},
+        "sub_comments": [
+          {
+            "id": "x1-r1",
+            "content": "+1 组队",
+            "create_time": 1730000500,
+            "ip_location": "四川",
+            "like_count": "1",
+            "user_info": {"user_id": "u201", "nickname": "阿獴"}
+          }
+        ]
+      },
+      {
+        "id": "x2",
+        "content": "请问人均多少",
+        "create_time": 1730000600,
+        "ip_location": "江苏",
+        "like_count": "3",
+        "sub_comment_count": "0",
+        "user_info": {"user_id": "u202", "nickname": "南风"},
+        "sub_comments": []
+      }
+    ]
+  }
+}
