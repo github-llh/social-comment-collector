@@ -85,6 +85,14 @@ jobs:
           name: SocialCommentCollector-windows
           path: release
 
+      # artifact 会保留 dist/ 层级，先摊平再发布，避免 glob 匹配不到
+      - name: 整理发布文件
+        run: |
+          mkdir -p out
+          find release -name "*.exe" -exec cp {} out/ \;
+          find release -name "*.zip" -exec cp {} out/ \;
+          ls -lh out
+
       - name: 创建 Release
         uses: softprops/action-gh-release@v2
         with:
@@ -111,5 +119,5 @@ jobs:
             采集通过真实登录态 Chrome 进行，不逆向平台签名；平台改版时优先用内置的
             `doctor` 诊断定位（控制台左下「采不到？诊断当前关键词」）。
           files: |
-            release/SocialCommentCollector-windows.zip
-            release/SocialCommentCollector.exe
+            out/SocialCommentCollector-windows.zip
+            out/SocialCommentCollector.exe
