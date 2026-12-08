@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -69,3 +70,46 @@ jobs:
             dist/SocialCommentCollector.exe
             SocialCommentCollector-windows.zip
           if-no-files-found: error
+
+  release:
+    name: 发布 Release
+    needs: build-exe
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: SocialCommentCollector-windows
+          path: release
+
+      - name: 创建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## 抖音 / 小红书 评论采集器 ${{ github.ref_name }}
+
+            ### 下载
+            - `SocialCommentCollector-windows.zip`：解压即用（含 exe、`.env.example`、README）
+            - `SocialCommentCollector.exe`：单文件版
+
+            ### 使用
+            1. 解压后双击 `SocialCommentCollector.exe`（需本机已安装 Google Chrome）
+            2. 浏览器会自动打开 <http://127.0.0.1:8899>
+            3. 点右上角「抖音：未登录」/「小红书：未登录」扫码登录
+            4. 填关键词 → 开始采集 → 右侧按内容分组看评论 → 导出 CSV / Excel
+
+            首次运行会在 exe 同级生成 `profiles/`（登录态）与 `data/`（数据库、导出文件）。
+
+            ### 说明
+            采集通过真实登录态 Chrome 进行，不逆向平台签名；平台改版时优先用内置的
+            `doctor` 诊断定位（控制台左下「采不到？诊断当前关键词」）。
+          files: |
+            release/SocialCommentCollector-windows.zip
+            release/SocialCommentCollector.exe
