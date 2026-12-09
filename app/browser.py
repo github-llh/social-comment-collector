@@ -195,6 +195,26 @@ class BrowserManager:
     def _chrome_executable() -> str:
         candidates: list[str] = []
         if sys.platform == "win32":
+            # 注册表最可靠：Chrome 允许装到任意盘
+            try:
+                import winreg
+
+                keys = (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe",
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe",
+                )
+                for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                    for sub in keys:
+                        try:
+                            with winreg.OpenKey(hive, sub) as key:
+                                path, _ = winreg.QueryValueEx(key, "")
+                                if path and Path(path).exists():
+                                    candidates.append(path)
+                        except OSError:
+                            continue
+            except ImportError:
+                pass
+
             for env in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
                 base = os.environ.get(env)
                 if base:
