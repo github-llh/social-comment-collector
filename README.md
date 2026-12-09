@@ -57,6 +57,19 @@ cd /Users/lilinhan/company/sy/plugin/social-comment-collector
 
 `./run.sh` 只做一次环境准备；之后再次运行直接起服务。
 
+### 浏览器模式（重要）
+
+默认 `SCC_USE_CDP=true`：程序**不自己启动浏览器**，而是用调试端口接管本机真实的 Chrome。
+
+原因：Playwright 直接 launch 的浏览器带自动化指纹，抖音会直接弹验证码，**而且滑块在窗口里人工都拖不动**——不是操作问题。改成接管真实 Chrome 后验证码可以正常通过（这也是 MediaCrawler 等项目的默认做法）。
+
+行为：
+- 点「登录」或开始采集时，程序用 `--remote-debugging-port` 启动一个独立 Chrome（profile 在 `profiles/<平台>`），窗口是正常浏览器
+- 采集结束后只断开控制连接，Chrome 窗口保留，下次复用
+- 关掉 Chrome 窗口后再采集，程序会自动重新拉起
+
+如果本机没有 Chrome，会回退到 Edge；想改回自带内核：`SCC_USE_CDP=false`。
+
 ### 登录态
 
 - 每个平台一个独立的浏览器 profile：`profiles/douyin`、`profiles/xhs`

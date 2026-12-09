@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,12 @@ COOKIE_DOMAIN = {
 SESSION_COOKIES = {
     Platform.DOUYIN.value: ("sessionid", "sessionid_ss"),
     Platform.XHS.value: ("web_session",),
+}
+
+# 每个平台一个独立的真实 Chrome 实例，端口分开
+CDP_PORTS = {
+    Platform.DOUYIN.value: 0,
+    Platform.XHS.value: 1,
 }
 
 # 风控 / 验证页特征
@@ -106,6 +113,7 @@ class BrowserManager:
         self._pw = None
         self._contexts: dict[str, BrowserContext] = {}
         self._headless: dict[str, bool] = {}
+        self._cdp_browsers: dict[str, Any] = {}
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------ 生命周期
@@ -170,18 +178,127 @@ class BrowserManager:
             return False
         return self.settings.headless
 
+    # ------------------------------------------------------------ CDP 接管真实 Chrome
+
+    def cdp_port(self, platform: str) -> int:
+        return self.settings.cdp_port_base + CDP_PORTS.get(platform, 0)
+
+    @staticmethod
+    def _port_ready(port: int) -> bool:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=0.8) as resp:
+                return 200 <= int(resp.status) < 300
+        except Exception:
+            return False
+
+    @staticmethod
+    def _chrome_executable() -> str:
+        candidates: list[str] = []
+        if sys.platform == "win32":
+            for env in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+                base = os.environ.get(env)
+                if base:
+                    candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+            candidates.append(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        elif sys.platform == "darwin":
+            candidates.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        else:
+            candidates.extend(["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"])
+        for path in candidates:
+            if path and Path(path).exists():
+                return path
+        return ""
+
+    def _ensure_chrome_cdp(self, platform: str, port: int) -> None:
+        """确保该平台有一个带调试端口的真实 Chrome 在跑。
+
+        关键点：这个 Chrome 是「正常启动」的（用户可见、无自动化标记），
+        Playwright 只通过 CDP 接管。Playwright 自己 launch 的浏览器带自动化
+        指纹，抖音会直接弹验证码，而且滑块人工都拖不动。
+        """
+        if self._port_ready(port):
+            return
+
+        profile = self.settings.profile_root / platform
+        profile.mkdir(parents=True, exist_ok=True)
+        self._ensure_profile_free(profile)
+
+        exe = self._chrome_executable()
+        if not exe:
+            raise BrowserError(
+                "未找到 Google Chrome 或 Edge。请先安装 Chrome，或把 SCC_USE_CDP 设为 false"
+            )
+
+        args = [
+            exe,
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=Translate",
+        ]
+        log.info("启动真实 Chrome：%s (port=%s)", exe, port)
+        subprocess.Popen(args, close_fds=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        deadline = time.time() + self.settings.cdp_connect_timeout
+        while time.time() < deadline:
+            if self._port_ready(port):
+                return
+            time.sleep(0.5)
+
+        raise BrowserError(
+            f"Chrome 调试端口 {port} 在 {self.settings.cdp_connect_timeout:.0f}s 内没有就绪。\n"
+            f"常见原因：已经有一个 Chrome 在用这个 profile（{profile}）却没开调试端口。\n"
+            f"处理：关掉所有由本程序打开的 Chrome 窗口后重试。"
+        )
+
+    def _cdp_context(self, platform: str) -> BrowserContext:
+        port = self.cdp_port(platform)
+        self._ensure_chrome_cdp(platform, port)
+        try:
+            browser = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        except PlaywrightError as exc:
+            raise BrowserError(f"无法通过 CDP 连接 Chrome（端口 {port}）：{exc}") from exc
+
+        self._cdp_browsers[platform] = browser
+        ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+        ctx.set_default_timeout(self.settings.page_timeout * 1000)
+        ctx.set_default_navigation_timeout(self.settings.nav_timeout * 1000)
+        return ctx
+
+    @staticmethod
+    def _context_alive(ctx: BrowserContext | None) -> bool:
+        if ctx is None:
+            return False
+        try:
+            _ = ctx.pages
+            return True
+        except PlaywrightError:
+            return False
+
     def context(self, platform: str, *, headless: bool | None = None) -> BrowserContext:
         """取（或创建）某平台的持久化上下文；headless 变化时重建。"""
         self._assert_thread()
         want_headless = self.headless_for(platform) if headless is None else headless
         with self._lock:
             existing = self._contexts.get(platform)
-            if existing is not None:
-                if self._headless.get(platform) == want_headless:
+            if existing is not None and self._context_alive(existing):
+                # CDP 模式下窗口是用户自己的 Chrome，不按 headless 重建
+                if self.settings.use_cdp or self._headless.get(platform) == want_headless:
                     return existing
                 self.close_platform(platform)
+            elif existing is not None:
+                log.warning("%s 的浏览器已关闭，重新连接", platform)
+                self._contexts.pop(platform, None)
 
             self._ensure_playwright()
+
+            if self.settings.use_cdp:
+                ctx = self._cdp_context(platform)
+                self._contexts[platform] = ctx
+                self._headless[platform] = want_headless
+                return ctx
+
             profile = self.settings.profile_root / platform
             profile.mkdir(parents=True, exist_ok=True)
             self._ensure_profile_free(profile)
@@ -234,7 +351,15 @@ class BrowserManager:
     def close_platform(self, platform: str) -> None:
         with self._lock:
             ctx = self._contexts.pop(platform, None)
+            browser = self._cdp_browsers.pop(platform, None)
             self._headless.pop(platform, None)
+            if browser is not None:
+                # CDP 模式只断开连接，Chrome 窗口留给用户（登录态也留在里面）
+                try:
+                    browser.close()
+                except PlaywrightError:
+                    pass
+                return
             if ctx is not None:
                 try:
                     ctx.close()
@@ -243,7 +368,7 @@ class BrowserManager:
 
     def shutdown(self) -> None:
         with self._lock:
-            for platform in list(self._contexts):
+            for platform in list(set(self._contexts) | set(self._cdp_browsers)):
                 self.close_platform(platform)
             if self._pw is not None:
                 try:
@@ -260,7 +385,11 @@ class BrowserManager:
         return [c for c in ctx.cookies() if domain in str(c.get("domain", ""))]
 
     def is_logged_in(self, platform: str) -> bool:
-        names = {c.get("name") for c in self.session_cookies(platform) if c.get("value")}
+        try:
+            names = {c.get("name") for c in self.session_cookies(platform) if c.get("value")}
+        except PlaywrightError:
+            # 用户把浏览器窗口关了：不是「未登录」，调用方要区分提示
+            return False
         return any(n in names for n in SESSION_COOKIES[platform])
 
     def state_file(self, platform: str) -> Path:
@@ -305,6 +434,8 @@ class BrowserManager:
         page.goto(HOME_URL[platform], wait_until="domcontentloaded")
         deadline = time.time() + timeout
         while time.time() < deadline:
+            if not self._context_alive(self._contexts.get(platform)):
+                return self.write_state(platform, False, {"message": "浏览器窗口被关闭，请重新点登录"})
             if self.is_logged_in(platform):
                 state = self.write_state(platform, True, {"message": "登录成功"})
                 return state

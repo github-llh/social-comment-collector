@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     # 浏览器
     headless: bool = False
     browser_channel: str = "chrome"
+    # 用 CDP 接管本机真实 Chrome：Playwright 启动的浏览器带自动化指纹，
+    # 抖音会直接弹验证码且人工都过不去
+    use_cdp: bool = True
+    cdp_port_base: int = 9222
+    cdp_connect_timeout: float = 30.0
     profile_dir: str = "profiles"
     page_timeout: int = 45
     nav_timeout: int = 60
